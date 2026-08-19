@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Flicker-Scope</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #0b0f0d;
+    --panel: #101613;
+    --panel-line: #1e2b24;
+    --trace: #57f2a0;
+    --trace-dim: #2a5c42;
+    --amber: #f2b957;
+    --text: #cfe8da;
+    --text-dim: #6d8778;
+    --danger: #f26557;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0; padding:0; background:var(--bg); color:var(--text); font-family:'IBM Plex Sans',sans-serif; overflow-x:hidden;}
+  .wrap{max-width:520px; margin:0 auto; padding:16px 16px 40px;}
+
+  .hdr{display:flex; align-items:baseline; justify-content:space-between; margin:8px 2px 18px;}
+  .hdr h1{font-size:15px; letter-spacing:0.14em; text-transform:uppercase; font-weight:600; margin:0; color:var(--text);}
+  .hdr .unit{font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--text-dim);}
+
+  .panel{background:var(--panel); border:1px solid var(--panel-line); border-radius:2px; margin-bottom:14px; position:relative;}
+  .panel::before{content:attr(data-label); position:absolute; top:-9px; left:12px; background:var(--bg); padding:0 6px; font-family:'IBM Plex Mono',monospace; font-size:10px; letter-spacing:0.1em; color:var(--text-dim); text-transform:uppercase;}
+
+  .camWrap{padding:14px; padding-top:20px;}
+  video{width:100%; display:block; border-radius:1px; background:#000; aspect-ratio: 4/3; object-fit:cover;}
+  .sampleLine{position:relative; margin-top:-3px; height:0; pointer-events:none;}
+  .sampleLine::after{content:""; position:absolute; left:8%; right:8%; top:calc(-50% - 1px); height:1px; background:var(--amber); opacity:0.75;}
+
+  .controls{display:flex; gap:8px; padding:0 14px 14px;}
+  button{
+    flex:1; font-family:'IBM Plex Mono',monospace; font-size:12px; letter-spacing:0.06em;
+    text-transform:uppercase; padding:12px 10px; border-radius:1px; border:1px solid var(--panel-line);
+    background:transparent; color:var(--text); font-weight:500;
+  }
+  button.primary{background:var(--trace); color:#04140b; border-color:var(--trace); font-weight:600;}
+  button:active{opacity:0.7;}
+  button:disabled{opacity:0.35;}
+
+  .readout{padding:16px 18px; display:grid; grid-template-columns:1fr 1fr; gap:14px;}
+  .stat{}
+  .stat .k{font-family:'IBM Plex Mono',monospace; font-size:9px; letter-spacing:0.12em; text-transform:uppercase; color:var(--text-dim); margin-bottom:4px;}
+  .stat .v{font-family:'IBM Plex Mono',monospace; font-size:20px; font-weight:500; color:var(--trace);}
+  .stat .v.warn{color:var(--amber);}
+  .stat .sub{font-size:10px; color:var(--text-dim); margin-top:2px;}
+
+  .scopeWrap{padding:14px 10px 18px;}
+  canvas#scope{width:100%; height:180px; display:block; border-radius:1px;}
+
+  .note{font-size:12px; line-height:1.55; color:var(--text-dim); padding:2px 4px 0;}
+  .note b{color:var(--text);}
+  .note.err{color:var(--danger);}
+
+  .badge{display:inline-flex; align-items:center; gap:6px; font-family:'IBM Plex Mono',monospace; font-size:10px; letter-spacing:0.08em; text-transform:uppercase; color:var(--text-dim); margin-bottom:12px;}
+  .dot{width:6px; height:6px; border-radius:50%; background:var(--text-dim);}
+  .dot.live{background:var(--trace); box-shadow:0 0 6px var(--trace);}
+  .dot.demo{background:var(--amber); box-shadow:0 0 6px var(--amber);}
+
+  .foot{font-size:11px; color:var(--text-dim); text-align:center; margin-top:6px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="hdr">
+    <h1>Flicker&#8202;-&#8202;Scope</h1>
+    <span class="unit">Rolling&#8209;Shutter&#8209;Analyse</span>
+  </div>
+
+  <span class="badge"><span class="dot" id="modeDot"></span><span id="modeLabel">Bereit</span></span>
+
+  <div class="panel" data-label="Sensor">
+    <div class="camWrap">
+      <video id="video" playsinline muted autoplay></video>
+      <div class="sampleLine"></div>
+    </div>
+    <div class="controls">
+      <button id="startBtn" class="primary">Kamera starten</button>
+      <button id="demoBtn">Demo-Modus</button>
+    </div>
+  </div>
+
+  <div class="panel" data-label="Messung">
+    <div class="readout">
+      <div class="stat">
+        <div class="k">Gesch. Frequenz</div>
+        <div class="v" id="freqVal">&mdash;</div>
+        <div class="sub" id="freqSub">noch keine Daten</div>
+      </div>
+      <div class="stat">
+        <div class="k">Modulationstiefe</div>
+        <div class="v" id="modVal">&mdash;</div>
+        <div class="sub" id="modSub">Hell/Dunkel-Verhältnis</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" data-label="Helligkeit über Zeile (≈ Zeit)">
+    <div class="scopeWrap">
+      <canvas id="scope"></canvas>
+    </div>
+  </div>
+
+  <p class="note" id="explainer">
+    Die <b>Amber-Linie</b> im Kamerabild markiert die Spalte, deren Helligkeit zeilenweise ausgelesen wird.
+    Da der Sensor Zeile für Zeile abtastet, entspricht die vertikale Position näherungsweise einem Zeitversatz
+    innerhalb eines Bildes. Flackert die LED schneller als die Bildwiederholrate, erscheinen Streifen &mdash;
+    genau die zeigt die Kurve oben.
+  </p>
+
+  <p class="foot">Auflösung begrenzt durch Sensor-Auslesegeschwindigkeit deines Handys &middot; keine echten 20&nbsp;kHz über Kamera möglich</p>
+
+</div>
+
+<script>
+const video = document.getElementById('video');
+const scope = document.getElementById('scope');
+const ctx = scope.getContext('2d');
+const startBtn = document.getElementById('startBtn');
+const demoBtn = document.getElementById('demoBtn');
+const modeDot = document.getElementById('modeDot');
+const modeLabel = document.getElementById('modeLabel');
+const freqVal = document.getElementById('freqVal');
+const freqSub = document.getElementById('freqSub');
+const modVal = document.getElementById('modVal');
+const modSub = document.getElementById('modSub');
+const explainer = document.getElementById('explainer');
+
+let stream = null;
+let rafId = null;
+let mode = 'idle'; // idle | live | demo
+let offCanvas = document.createElement('canvas');
+let offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+function resizeScope(){
+  const rect = scope.getBoundingClientRect();
+  scope.width = rect.width * devicePixelRatio;
+  scope.height = rect.height * devicePixelRatio;
+}
+window.addEventListener('resize', resizeScope);
+
+function setMode(m, label){
+  mode = m;
+  modeDot.className = 'dot' + (m === 'live' ? ' live' : m === 'demo' ? ' demo' : '');
+  modeLabel.textContent = label;
+}
+
+async function startCamera(){
+  startBtn.disabled = true;
+  startBtn.textContent = 'Verbinde…';
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: 'environment',
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 60, max: 60 }
+      },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+    setMode('live', 'Live &middot; Kamera aktiv');
+    startBtn.textContent = 'Kamera stoppen';
+    startBtn.disabled = false;
+    startBtn.onclick = stopCamera;
+    resizeScope();
+    loopLive();
+  }catch(err){
+    startBtn.disabled = false;
+    startBtn.textContent = 'Kamera starten';
+    explainer.innerHTML = '<b>Kamerazugriff nicht möglich:</b> ' + (err.message || err.name) +
+      '. Das kann an Berechtigungen der App-Umgebung liegen, in der dieses Artefakt läuft. ' +
+      'Nutze in der Zwischenzeit den <b>Demo-Modus</b>, der zeigt, wie die Kurve bei echtem PWM-Flackern aussähe.';
+    explainer.classList.add('err');
+  }
+}
+
+function stopCamera(){
+  if(stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if(rafId) cancelAnimationFrame(rafId);
+  setMode('idle', 'Gestoppt');
+  startBtn.textContent = 'Kamera starten';
+  startBtn.onclick = startCamera;
+}
+
+function loopLive(){
+  if(mode !== 'live') return;
+  analyzeFrame();
+  rafId = requestAnimationFrame(loopLive);
+}
+
+function analyzeFrame(){
+  const w = video.videoWidth, h = video.videoHeight;
+  if(!w || !h) return;
+  offCanvas.width = w; offCanvas.height = h;
+  offCtx.drawImage(video, 0, 0, w, h);
+
+  const colX = Math.floor(w * 0.5);
+  const colWidth = Math.max(4, Math.floor(w * 0.02));
+  const img = offCtx.getImageData(colX - colWidth/2, 0, colWidth, h).data;
+
+  const profile = new Float32Array(h);
+  for(let row = 0; row < h; row++){
+    let sum = 0;
+    for(let c = 0; c < colWidth; c++){
+      const idx = (row * colWidth + c) * 4;
+      sum += (img[idx] + img[idx+1] + img[idx+2]) / 3;
+    }
+    profile[row] = sum / colWidth;
+  }
+  renderAndMeasure(profile, estimateFrameDuration());
+}
+
+function estimateFrameDuration(){
+  const track = stream ? stream.getVideoTracks()[0] : null;
+  const settings = track ? track.getSettings() : {};
+  const fps = settings.frameRate || 30;
+  return 1 / fps; // seconds per frame, used as time axis for one full readout
+}
+
+let demoPhase = 0;
+function loopDemo(){
+  if(mode !== 'demo') return;
+  const h = 240;
+  const profile = new Float32Array(h);
+  const freqHz = 300; // typical cheap PWM dimmer
+  const frameDur = 1/30;
+  for(let row = 0; row < h; row++){
+    const t = (row / h) * frameDur;
+    const duty = 0.35;
+    const phase = ((t * freqHz) + demoPhase) % 1;
+    const base = phase < duty ? 235 : 25;
+    const noise = (Math.random() - 0.5) * 6;
+    profile[row] = base + noise;
+  }
+  demoPhase += 0.003;
+  renderAndMeasure(profile, frameDur, true);
+  rafId = requestAnimationFrame(loopDemo);
+}
+
+function renderAndMeasure(profile, frameDur, isDemo){
+  const h = profile.length;
+  let min = 255, max = 0;
+  for(let i = 0; i < h; i++){ if(profile[i] < min) min = profile[i]; if(profile[i] > max) max = profile[i]; }
+  const range = max - min;
+  const threshold = min + range * 0.5;
+
+  let crossings = 0;
+  for(let i = 1; i < h; i++){
+    if((profile[i-1] < threshold) !== (profile[i] < threshold)) crossings++;
+  }
+  const cyclesInFrame = crossings / 2;
+  const estFreq = range > 15 ? (cyclesInFrame / frameDur) : 0;
+
+  let brightSum = 0, darkSum = 0, brightN = 0, darkN = 0;
+  for(let i = 0; i < h; i++){
+    if(profile[i] >= threshold){ brightSum += profile[i]; brightN++; }
+    else { darkSum += profile[i]; darkN++; }
+  }
+  const modDepth = range > 15 && (brightN+darkN) > 0
+    ? Math.round((range / (max || 1)) * 100)
+    : null;
+
+  if(range > 15 && estFreq > 5){
+    freqVal.textContent = '~' + Math.round(estFreq).toLocaleString('de-DE') + ' Hz';
+    freqSub.textContent = isDemo ? 'simulierte PWM-Dimmung' : (cyclesInFrame.toFixed(1) + ' Zyklen im Bild erkannt');
+    freqVal.classList.remove('warn');
+  } else {
+    freqVal.textContent = '&mdash;';
+    freqVal.innerHTML = '&mdash;';
+    freqSub.textContent = 'kein Streifenmuster erkannt';
+  }
+
+  if(modDepth !== null){
+    modVal.textContent = modDepth + ' %';
+    modVal.classList.toggle('warn', modDepth > 50);
+  } else {
+    modVal.innerHTML = '&mdash;';
+  }
+
+  drawScope(profile, frameDur);
+}
+
+function drawScope(profile, frameDur){
+  const W = scope.width, H = scope.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // grid
+  ctx.strokeStyle = 'rgba(87, 242, 160, 0.08)';
+  ctx.lineWidth = 1;
+  for(let i = 0; i <= 8; i++){
+    const y = (H/8) * i;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  for(let i = 0; i <= 10; i++){
+    const x = (W/10) * i;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+
+  const h = profile.length;
+  let min = 255, max = 0;
+  for(let i = 0; i < h; i++){ if(profile[i] < min) min = profile[i]; if(profile[i] > max) max = profile[i]; }
+  const range = Math.max(1, max - min);
+
+  ctx.beginPath();
+  ctx.strokeStyle = '#57f2a0';
+  ctx.lineWidth = 2 * devicePixelRatio;
+  ctx.shadowColor = '#57f2a0';
+  ctx.shadowBlur = 6;
+  for(let i = 0; i < h; i++){
+    const x = (i / (h - 1)) * W;
+    const norm = (profile[i] - min) / range;
+    const y = H - (norm * H * 0.86) - H*0.07;
+    if(i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // time axis label
+  ctx.fillStyle = 'rgba(207,232,218,0.4)';
+  ctx.font = (10 * devicePixelRatio) + 'px IBM Plex Mono, monospace';
+  ctx.fillText('0 ms', 4, H - 4);
+  ctx.textAlign = 'right';
+  ctx.fillText((frameDur*1000).toFixed(1) + ' ms', W - 4, H - 4);
+  ctx.textAlign = 'left';
+}
+
+function stopDemo(){
+  if(rafId) cancelAnimationFrame(rafId);
+  setMode('idle', 'Gestoppt');
+  demoBtn.textContent = 'Demo-Modus';
+  demoBtn.onclick = runDemo;
+}
+
+function runDemo(){
+  stopCamera();
+  setMode('demo', 'Demo &middot; simuliertes PWM-Signal');
+  demoBtn.textContent = 'Demo stoppen';
+  demoBtn.onclick = stopDemo;
+  resizeScope();
+  loopDemo();
+}
+
+startBtn.addEventListener('click', startCamera);
+demoBtn.addEventListener('click', runDemo);
+
+resizeScope();
+</script>
+</body>
+</html>
